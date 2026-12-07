@@ -35,7 +35,7 @@ def _medians(reads, samples: int, delay: float) -> list[float]:
     return result
 
 
-def lidar_reset(samples: int = 25, delay: float = 0.04) -> tuple[float, float, float]:
+def lidar_baseline(samples: int = 25, delay: float = 0.04) -> tuple[float, float, float]:
     """Store the median front, left and right LiDAR distances at rest as f0, l0, r0."""
     front, left, right = _medians(
         [lambda: robot.lidar.beam_front, lambda: robot.lidar.beam_left, lambda: robot.lidar.beam_right],
@@ -45,13 +45,13 @@ def lidar_reset(samples: int = 25, delay: float = 0.04) -> tuple[float, float, f
     return f0.set(front), l0.set(left), r0.set(right)
 
 
-def front_reset(samples: int = 25, delay: float = 0.04) -> tuple[float, float]:
+def front_baseline(samples: int = 25, delay: float = 0.04) -> tuple[float, float]:
     """Store the median front US and IR distances at rest as d0_us, d0_ir."""
     us, ir = _medians([lambda: robot.us_front.distance, lambda: robot.ir_front.distance], samples, delay)
     return d0_us.set(us), d0_ir.set(ir)
 
 
-def sensors_reset(samples: int = 25, delay: float = 0.04) -> tuple[float, ...]:
+def sensors_baseline(samples: int = 25, delay: float = 0.04) -> tuple[float, ...]:
     """Store the median distances of all six sensors at rest as d0_ir_f ... d0_us_r."""
     sensors = [robot.ir_front, robot.ir_left, robot.ir_right, robot.us_front, robot.us_left, robot.us_right]
     values = _medians([lambda s=s: s.distance for s in sensors], samples, delay)

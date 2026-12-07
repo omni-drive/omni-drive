@@ -43,6 +43,7 @@ def delayed[T](channel: Callable[[], T], samples: int = 1) -> Callable[[], T]:
 
 TASK_3 = "task_3"
 TASK_4 = "task_4"
+TASK_4_ERROR = "task_4_error"
 TASK_5_2 = "task_5_2"
 TASK_5_3 = "task_5_3"
 TASK_6 = "task_6"
@@ -110,7 +111,7 @@ RECORDERS = {
     ),
     TASK_4: lambda clock: SensorRecorder(
         clock,
-        title="Ruch wahadłowy: LiDAR vs US vs IR",
+        title="Szarpnięcia: LiDAR vs US vs IR",
         labels=DEFAULT_LABELS,
         styles={"lidar": "dashed", "ultrasonic": "line+scatter", "infrared": "line+scatter"},
         lidar=lambda: robot.lidar.beam_front,
@@ -168,6 +169,26 @@ RECORDERS = {
         title="Wpływ strojenia Q i R w 2D",
     ),
 }
+
+
+def _sensor_error_mm(rec: SensorRecorder, channel: str, reference: str = "lidar") -> float:
+    """Latest sensor reading minus the reference (LiDAR), in millimetres, as recorded by `rec` in this tick."""
+    data = rec.data
+    if not data.get(channel) or not data.get(reference):
+        return math.nan
+    e = (data[channel][-1] - data[reference][-1]) * 1000
+    return e if math.isfinite(e) else math.nan
+
+
+RECORDERS[TASK_4_ERROR] = lambda rec: SensorRecorder(
+    rec.clock,
+    title="Błąd czujników względem LiDAR-u: e = z_czujnik − z_lidar",
+    y_label="błąd [mm]",
+    labels=DEFAULT_LABELS,
+    styles={"ultrasonic": "line+scatter", "infrared": "line+scatter"},
+    ultrasonic=lambda: _sensor_error_mm(rec, "ultrasonic"),
+    infrared=lambda: _sensor_error_mm(rec, "infrared"),
+)
 
 
 def GET_RECORDER(name: str, *args, **kwargs):
