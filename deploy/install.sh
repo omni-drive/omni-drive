@@ -21,6 +21,36 @@ SERVICES=(
   jupyter-lab.service
 )
 
+FLASH_ESP=false
+
+usage() {
+  cat <<EOF
+Usage: sudo ./install.sh [OPTIONS]
+
+Options:
+  --flash      Download and flash matching ESP32 firmware (default: off)
+  -h, --help   Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --flash)
+      FLASH_ESP=true
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Error: Unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
 echo "=== OmniDrive Robot Installation ==="
 
 # Check root/sudo
@@ -85,7 +115,55 @@ if [ ! -f "$PROJECT_ROOT/remote_control/build/web/index.html" ]; then
 fi
 
 # ==========================================
-# 2. Generate and install systemd services
+# 2. Download and flash ESP32 firmware (optional, --flash)
+# ==========================================
+if [ "$FLASH_ESP" = "true" ]; then
+  SDK_VERSION="$("$PYTHON_BIN" -c 'import importlib.metadata; print(importlib.metadata.version("omni-drive"))' 2>/dev/null || true)"
+
+  if [ -n "$SDK_VERSION" ]; then
+    FIRMWARE_TAG="v${SDK_VERSION}"
+    FIRMWARE_DIR="$DEPLOY_DIR/firmware/bin"
+    FIRMWARE_BIN="$FIRMWARE_DIR/omni-drive-firmware-${FIRMWARE_TAG}.bin"
+    FIRMWARE_URL="https://github.com/omni-drive/omni-drive/releases/download/${FIRMWARE_TAG}/omni-drive-firmware-${FIRMWARE_TAG}.bin"
+
+    mkdir -p "$FIRMWARE_DIR"
+    if [ -n "${SUDO_USER:-}" ]; then
+      chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_DIR"
+    fi
+
+    if [ ! -f "$FIRMWARE_BIN" ]; then
+      echo "Downloading ESP32 firmware ${FIRMWARE_TAG} from ${FIRMWARE_URL}..."
+      TMP_FIRMWARE="${FIRMWARE_BIN}.tmp"
+      if curl -fL --progress-bar "$FIRMWARE_URL" -o "$TMP_FIRMWARE"; then
+        mv "$TMP_FIRMWARE" "$FIRMWARE_BIN"
+        if [ -n "${SUDO_USER:-}" ]; then
+          chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_BIN"
+        fi
+      else
+        rm -f "$TMP_FIRMWARE"
+        echo "Warning: Could not download ESP32 firmware ${FIRMWARE_TAG} (offline or release has no firmware asset). Skipping flash."
+      fi
+    else
+      echo "Using cached ESP32 firmware: $FIRMWARE_BIN"
+    fi
+
+    if [ -f "$FIRMWARE_BIN" ]; then
+      if systemctl is-active --quiet esp-proxy.service 2>/dev/null; then
+        echo "Stopping esp-proxy.service before flashing ESP32..."
+        systemctl stop esp-proxy.service
+        sleep 0.5
+      fi
+      PYTHONPATH="$DEPLOY_DIR" "$PYTHON_BIN" -m firmware.flash "$FIRMWARE_BIN"
+    fi
+  else
+    echo "Warning: Could not read installed omni-drive version. Skipping ESP32 flash."
+  fi
+else
+  echo "Skipping ESP32 firmware flash (pass --flash to enable)."
+fi
+
+# ==========================================
+# 3. Generate and install systemd services
 # ==========================================
 create_service() {
   local service_name="$1"
@@ -132,7 +210,7 @@ systemctl enable "${SERVICES[@]}"
 systemctl restart "${SERVICES[@]}"
 
 # ==========================================
-# 3. Configure Nginx reverse proxy
+# 4. Configure Nginx reverse proxy
 # ==========================================
 NGINX_TEMPLATE="$SCRIPT_DIR/nginx/omnidrive"
 NGINX_TARGET="/etc/nginx/sites-available/omnidrive"
@@ -154,7 +232,7 @@ else
 fi
 
 # ==========================================
-# 4. Display service status summary
+# 5. Display service status summary
 # ==========================================
 CHECK_SERVICES=(
   esp-proxy.service
