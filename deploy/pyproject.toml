@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "cobs==1.2.2",
+    "esptool>=5.7.0",
+    "gpiozero>=2.0.1.post3",
     "omni-drive",
     "pyserial-asyncio>=0.6",
     "websockets>=17.0.1",
