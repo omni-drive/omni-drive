@@ -12,7 +12,7 @@ Backend hardware services, Nginx reverse proxy, and systemd configurations for t
 ## Provisioning & Deployment
 
 ### 1. One-Time System Provisioning (`setup_system.sh`)
-Run once when configuring a new robot or OS image:
+[`omni-image`](../imager) runs this script when it installs a robot. Run it by hand only on a system that was not installed from an `omni-image` card:
 ```bash
 cd deploy
 sudo ./setup_system.sh
@@ -39,14 +39,3 @@ This script:
 * Automatically installs and starts systemd units (`esp-proxy`, `lidar-proxy`, `joystick-server`, `jupyter-lab`) with `UMask=0000` so ZeroMQ IPC sockets are accessible to `guest`.
 * Deploys and reloads the Nginx configuration.
 * Displays a live status table of all services and access URLs.
-
-### 3. Build & Remote Deployment (`send_app.sh`)
-Run on your development machine to compile Protobuf, build Flutter Web offline, and sync to the robot:
-```bash
-./send_app.sh [ROBOT_HOST] [ROBOT_PATH]
-# Example: ./send_app.sh omni@omnidrive.local
-```
-This script:
-* Generates Protobuf bindings via `gen_proto.sh`.
-* Compiles Flutter Web with `--base-href /joystick/` and `--no-web-resources-cdn`.
-* Synchronizes `deploy/services/generated/` and `remote_control/build/web/` to the robot using `rsync` (or `scp` fallback).
