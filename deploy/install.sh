@@ -21,23 +21,24 @@ SERVICES=(
   jupyter-lab.service
 )
 
-FLASH_ESP=false
-MIN_FIRMWARE_VERSION="0.9.0"
+FLASH_ESP=true
+FLASH_FAILED=false
+MIN_FIRMWARE_VERSION="0.10.0"
 
 usage() {
   cat <<EOF
 Usage: sudo ./install.sh [OPTIONS]
 
 Options:
-  --flash      Download and flash matching ESP32 firmware (default: off)
+  --no-flash   Skip downloading and flashing ESP32 firmware
   -h, --help   Show this help message
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --flash)
-      FLASH_ESP=true
+    --no-flash)
+      FLASH_ESP=false
       shift
       ;;
     -h|--help)
@@ -116,60 +117,62 @@ if [ ! -f "$PROJECT_ROOT/remote_control/build/web/index.html" ]; then
 fi
 
 # ==========================================
-# 2. Download and flash ESP32 firmware (optional, --flash)
+# 2. Download and flash ESP32 firmware (skip with --no-flash)
 # ==========================================
 if [ "$FLASH_ESP" = "true" ]; then
   SDK_VERSION="$("$PYTHON_BIN" -B -c 'import importlib.metadata; print(importlib.metadata.version("omni-drive"))' 2>/dev/null || true)"
 
   if [ -n "$SDK_VERSION" ]; then
-    if ! "$PYTHON_BIN" -B -c '
+    if "$PYTHON_BIN" -B -c '
 import sys
 from packaging.version import Version
 sys.exit(0 if Version(sys.argv[1]) >= Version(sys.argv[2]) else 1)
 ' "$SDK_VERSION" "$MIN_FIRMWARE_VERSION" 2>/dev/null; then
-      echo "Error: Refusing to flash ESP32 firmware v${SDK_VERSION} (minimum supported version is v${MIN_FIRMWARE_VERSION})." >&2
-      exit 1
-    fi
+      FIRMWARE_TAG="v${SDK_VERSION}"
+      FIRMWARE_DIR="$DEPLOY_DIR/firmware/bin"
+      FIRMWARE_BIN="$FIRMWARE_DIR/omni-drive-firmware-${FIRMWARE_TAG}.bin"
+      FIRMWARE_URL="https://github.com/omni-drive/omni-drive/releases/download/${FIRMWARE_TAG}/omni-drive-firmware-${FIRMWARE_TAG}.bin"
 
-    FIRMWARE_TAG="v${SDK_VERSION}"
-    FIRMWARE_DIR="$DEPLOY_DIR/firmware/bin"
-    FIRMWARE_BIN="$FIRMWARE_DIR/omni-drive-firmware-${FIRMWARE_TAG}.bin"
-    FIRMWARE_URL="https://github.com/omni-drive/omni-drive/releases/download/${FIRMWARE_TAG}/omni-drive-firmware-${FIRMWARE_TAG}.bin"
+      mkdir -p "$FIRMWARE_DIR"
+      if [ -n "${SUDO_USER:-}" ]; then
+        chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_DIR"
+      fi
 
-    mkdir -p "$FIRMWARE_DIR"
-    if [ -n "${SUDO_USER:-}" ]; then
-      chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_DIR"
-    fi
-
-    if [ ! -f "$FIRMWARE_BIN" ]; then
-      echo "Downloading ESP32 firmware ${FIRMWARE_TAG} from ${FIRMWARE_URL}..."
-      TMP_FIRMWARE="${FIRMWARE_BIN}.tmp"
-      if curl -fL --progress-bar "$FIRMWARE_URL" -o "$TMP_FIRMWARE"; then
-        mv "$TMP_FIRMWARE" "$FIRMWARE_BIN"
-        if [ -n "${SUDO_USER:-}" ]; then
-          chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_BIN"
+      if [ ! -f "$FIRMWARE_BIN" ]; then
+        echo "Downloading ESP32 firmware ${FIRMWARE_TAG} from ${FIRMWARE_URL}..."
+        TMP_FIRMWARE="${FIRMWARE_BIN}.tmp"
+        if curl -fL --progress-bar "$FIRMWARE_URL" -o "$TMP_FIRMWARE"; then
+          mv "$TMP_FIRMWARE" "$FIRMWARE_BIN"
+          if [ -n "${SUDO_USER:-}" ]; then
+            chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_BIN"
+          fi
+        else
+          rm -f "$TMP_FIRMWARE"
+          echo "Warning: Could not download ESP32 firmware ${FIRMWARE_TAG} (offline or release has no firmware asset). Skipping flash."
         fi
       else
-        rm -f "$TMP_FIRMWARE"
-        echo "Warning: Could not download ESP32 firmware ${FIRMWARE_TAG} (offline or release has no firmware asset). Skipping flash."
+        echo "Using cached ESP32 firmware: $FIRMWARE_BIN"
+      fi
+
+      if [ -f "$FIRMWARE_BIN" ]; then
+        if systemctl is-active --quiet esp-proxy.service 2>/dev/null; then
+          echo "Stopping esp-proxy.service before flashing ESP32..."
+          systemctl stop esp-proxy.service
+          sleep 0.5
+        fi
+        if ! PYTHONPATH="$DEPLOY_DIR" "$PYTHON_BIN" -B -m firmware.flash "$FIRMWARE_BIN"; then
+          echo "Warning: ESP32 firmware flash failed! Continuing with service deployment..." >&2
+          FLASH_FAILED=true
+        fi
       fi
     else
-      echo "Using cached ESP32 firmware: $FIRMWARE_BIN"
-    fi
-
-    if [ -f "$FIRMWARE_BIN" ]; then
-      if systemctl is-active --quiet esp-proxy.service 2>/dev/null; then
-        echo "Stopping esp-proxy.service before flashing ESP32..."
-        systemctl stop esp-proxy.service
-        sleep 0.5
-      fi
-      PYTHONPATH="$DEPLOY_DIR" "$PYTHON_BIN" -B -m firmware.flash "$FIRMWARE_BIN"
+      echo "Warning: Refusing to flash ESP32 firmware v${SDK_VERSION} (minimum supported version is v${MIN_FIRMWARE_VERSION}). Skipping flash." >&2
     fi
   else
     echo "Warning: Could not read installed omni-drive version. Skipping ESP32 flash."
   fi
 else
-  echo "Skipping ESP32 firmware flash (pass --flash to enable)."
+  echo "Skipping ESP32 firmware flash (--no-flash)."
 fi
 
 # ==========================================
@@ -285,3 +288,10 @@ echo "  • Remote Control:        http://omnidrive.local/joystick/"
 echo "  • WebSocket Telemetry:   ws://omnidrive.local/ws"
 echo "=================================================="
 echo ""
+
+if [ "$FLASH_FAILED" = "true" ]; then
+  echo -e "${RED}${BOLD}WARNING: ESP32 firmware flashing failed!${RESET}" >&2
+  echo -e "${YELLOW}Services and Nginx were deployed, but ESP32 was NOT updated. Check UART/GPIO wiring and retry.${RESET}" >&2
+  echo "" >&2
+  exit 1
+fi
