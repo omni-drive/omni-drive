@@ -8,6 +8,7 @@ dependencies = [
     "cobs==1.2.2",
     "esptool>=5.7.0",
     "gpiozero>=2.0.1.post3",
+    "lgpio>=0.2.2.0; sys_platform == 'linux'",
     "omni-drive",
     "pyserial-asyncio>=0.6",
     "websockets>=17.0.1",

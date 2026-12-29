@@ -3,16 +3,38 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from time import sleep
 
 import esptool
-
-from firmware.gpio_reset import EspGpioReset
+from gpiozero import DigitalOutputDevice
 
 DEFAULT_PORT = "/dev/ttyAMA0"
 BAUD = 921600
 FLASH_MODE = "dio"
 FLASH_FREQ = "80m"
 FLASH_SIZE = "4MB"
+GPIO0_PIN = 23
+EN_PIN = 24
+
+
+def _pulse_en(en_pin: int = EN_PIN) -> None:
+    with DigitalOutputDevice(en_pin):
+        sleep(0.2)
+    sleep(0.2)
+
+
+def enter_bootloader(gpio0_pin: int = GPIO0_PIN, en_pin: int = EN_PIN) -> None:
+    print(">>> ESP32: entering bootloader")
+    with DigitalOutputDevice(gpio0_pin):
+        _pulse_en(en_pin)
+        sleep(0.2)
+    print(">>> ESP32: bootloader ready")
+
+
+def normal_boot(en_pin: int = EN_PIN) -> None:
+    print(">>> ESP32: restarting ESP32")
+    _pulse_en(en_pin)
+    print(">>> ESP32: normal boot")
 
 
 def run_esptool(firmware_bin: Path, port: str) -> None:
@@ -40,12 +62,11 @@ def flash_firmware(firmware_bin: Path, port: str = DEFAULT_PORT) -> int:
     print(f"  Firmware: {firmware_bin}")
     print(f"  Port:     {port} (baud {BAUD})")
 
-    with EspGpioReset() as gpio:
-        gpio.enter_bootloader()
-        try:
-            run_esptool(firmware_bin, port)
-        finally:
-            gpio.normal_boot()
+    enter_bootloader()
+    try:
+        run_esptool(firmware_bin, port)
+    finally:
+        normal_boot()
 
     print("=== Firmware flashing completed! ===")
     return 0

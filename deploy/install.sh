@@ -22,6 +22,7 @@ SERVICES=(
 )
 
 FLASH_ESP=false
+MIN_FIRMWARE_VERSION="0.9.0"
 
 usage() {
   cat <<EOF
@@ -93,7 +94,7 @@ fi
 
 # Link lab directory to virtualenv sys.path so files living next to .venv (e.g. recorders.py) are directly importable
 echo "Configuring lab directory in virtualenv sys.path..."
-"$LAB_PYTHON" -c "
+"$LAB_PYTHON" -B -c "
 import sysconfig, pathlib
 sp = pathlib.Path(sysconfig.get_path('purelib'))
 (sp / 'lab.pth').write_text('$LAB_DIR\n')
@@ -103,7 +104,7 @@ chmod -R go=rX "$LAB_DIR/.venv" 2>/dev/null || true
 
 # Register single 'python3' kernel pointing to lab virtualenv
 echo "Registering 'python3' Jupyter kernel..."
-"$LAB_PYTHON" -m ipykernel install \
+"$LAB_PYTHON" -B -m ipykernel install \
   --prefix "$LAB_DIR/.venv" \
   --name python3 \
   --display-name "Python 3 (OmniDrive)" \
@@ -118,9 +119,18 @@ fi
 # 2. Download and flash ESP32 firmware (optional, --flash)
 # ==========================================
 if [ "$FLASH_ESP" = "true" ]; then
-  SDK_VERSION="$("$PYTHON_BIN" -c 'import importlib.metadata; print(importlib.metadata.version("omni-drive"))' 2>/dev/null || true)"
+  SDK_VERSION="$("$PYTHON_BIN" -B -c 'import importlib.metadata; print(importlib.metadata.version("omni-drive"))' 2>/dev/null || true)"
 
   if [ -n "$SDK_VERSION" ]; then
+    if ! "$PYTHON_BIN" -B -c '
+import sys
+from packaging.version import Version
+sys.exit(0 if Version(sys.argv[1]) >= Version(sys.argv[2]) else 1)
+' "$SDK_VERSION" "$MIN_FIRMWARE_VERSION" 2>/dev/null; then
+      echo "Error: Refusing to flash ESP32 firmware v${SDK_VERSION} (minimum supported version is v${MIN_FIRMWARE_VERSION})." >&2
+      exit 1
+    fi
+
     FIRMWARE_TAG="v${SDK_VERSION}"
     FIRMWARE_DIR="$DEPLOY_DIR/firmware/bin"
     FIRMWARE_BIN="$FIRMWARE_DIR/omni-drive-firmware-${FIRMWARE_TAG}.bin"
@@ -153,7 +163,7 @@ if [ "$FLASH_ESP" = "true" ]; then
         systemctl stop esp-proxy.service
         sleep 0.5
       fi
-      PYTHONPATH="$DEPLOY_DIR" "$PYTHON_BIN" -m firmware.flash "$FIRMWARE_BIN"
+      PYTHONPATH="$DEPLOY_DIR" "$PYTHON_BIN" -B -m firmware.flash "$FIRMWARE_BIN"
     fi
   else
     echo "Warning: Could not read installed omni-drive version. Skipping ESP32 flash."
