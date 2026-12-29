@@ -91,37 +91,34 @@ The robot features:
 
 ## Deployment & Administration
 
-### 1. One-Time System Provisioning (`setup_system.sh`)
-Run once when configuring a fresh Raspberry Pi or Ubuntu/Debian OS image:
-```bash
-cd deploy
-sudo ./setup_system.sh
-```
-* Installs required system packages (`nginx`, `curl`, and `uv`).
-* Creates the unprivileged `guest` user (no sudo) and locks down repository access to read-only.
-* Prepares `/home/guest/lab/` for students and installs `/usr/local/bin/lab-start` and `/usr/local/bin/lab-finish`.
-* Configures JupyterLab dark theme by default for students.
-* Registers the global `Python (OmniDrive)` Jupyter kernel pointing to the master `.venv`.
+### Set up a robot
 
-### 2. Service Deployment & Updates (`install.sh`)
-Run on the robot whenever services, code, or configurations are updated:
+[`omni-image`](imager) prepares an SD card with everything the robot needs. It runs on Linux, macOS and Windows, and needs [uv](https://docs.astral.sh/uv) and [Git](https://git-scm.com):
+
 ```bash
-cd deploy
+uvx --from "git+https://github.com/omni-drive/omni-drive#subdirectory=imager" omni-image
+```
+
+1. Set the Wi-Fi name, the passwords and the OmniDrive release in the menu. **Change the default password `omnidrive`**, which is used for both Wi-Fi and SSH.
+2. Select **Write the card** and choose the SD card. This erases the whole card.
+3. Put the card in the robot's Raspberry Pi 3 or 4 and power it on. It installs Debian, OmniDrive and the matching ESP32 firmware without internet access. This takes up to 15 minutes.
+
+The robot is ready shortly after the green LED starts to blink a heartbeat (two short flashes and a pause). Connect to its Wi-Fi and open `http://omnidrive.local/`, or log in with `ssh omni@omnidrive.local`.
+
+If the installation fails, the Pi writes `omni-install.log` to the card. Turn the Pi off and on to try again.
+
+### Update a robot
+
+Write a new card with the newer release. It replaces everything on the old card, so copy the student notebooks from `/home/guest/lab` first.
+
+To update an installed robot in place, for example during development, copy the changed files to `/home/omni/omni-drive` and run on the robot:
+
+```bash
+cd ~/omni-drive/deploy
 sudo ./install.sh
 ```
-* Synchronizes service dependencies using `uv sync`.
-* Generates and restarts systemd units (`esp-proxy`, `lidar-proxy`, `joystick-server`) with `UMask=0000` for unprivileged student IPC socket access.
-* Deploys and reloads Nginx reverse proxy configuration and prints a live service status table.
 
-### 3. Remote Build & Sync (`send_app.sh`)
-Run on your development PC to build and push web/proto artifacts to the robot:
-```bash
-./send_app.sh [ROBOT_HOST] [ROBOT_PATH]
-# Default target: omni@omnidrive.local (/home/omni/omni-drive)
-```
-* Compiles Protobuf definitions (`remote.proto`) for Python and Dart.
-* Builds the Flutter Web client offline with local CanvasKit and fonts (`--base-href /joystick/`).
-* Synchronizes `deploy/services/generated/` and `remote_control/build/web/` to the robot via `rsync`.
+This needs internet access if the Python dependencies changed. See [deploy/README.md](deploy/README.md) for what the scripts do.
 
 ---
 
