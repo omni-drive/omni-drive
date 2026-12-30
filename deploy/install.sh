@@ -21,6 +21,38 @@ SERVICES=(
   jupyter-lab.service
 )
 
+FLASH_ESP=true
+FLASH_FAILED=false
+MIN_FIRMWARE_VERSION="0.10.0"
+
+usage() {
+  cat <<EOF
+Usage: sudo ./install.sh [OPTIONS]
+
+Options:
+  --no-flash   Skip downloading and flashing ESP32 firmware
+  -h, --help   Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-flash)
+      FLASH_ESP=false
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Error: Unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
 echo "=== OmniDrive Robot Installation ==="
 
 # Check root/sudo
@@ -63,7 +95,7 @@ fi
 
 # Link lab directory to virtualenv sys.path so files living next to .venv (e.g. recorders.py) are directly importable
 echo "Configuring lab directory in virtualenv sys.path..."
-"$LAB_PYTHON" -c "
+"$LAB_PYTHON" -B -c "
 import sysconfig, pathlib
 sp = pathlib.Path(sysconfig.get_path('purelib'))
 (sp / 'lab.pth').write_text('$LAB_DIR\n')
@@ -73,7 +105,7 @@ chmod -R go=rX "$LAB_DIR/.venv" 2>/dev/null || true
 
 # Register single 'python3' kernel pointing to lab virtualenv
 echo "Registering 'python3' Jupyter kernel..."
-"$LAB_PYTHON" -m ipykernel install \
+"$LAB_PYTHON" -B -m ipykernel install \
   --prefix "$LAB_DIR/.venv" \
   --name python3 \
   --display-name "Python 3 (OmniDrive)" \
@@ -85,7 +117,66 @@ if [ ! -f "$PROJECT_ROOT/remote_control/build/web/index.html" ]; then
 fi
 
 # ==========================================
-# 2. Generate and install systemd services
+# 2. Download and flash ESP32 firmware (skip with --no-flash)
+# ==========================================
+if [ "$FLASH_ESP" = "true" ]; then
+  SDK_VERSION="$("$PYTHON_BIN" -B -c 'import importlib.metadata; print(importlib.metadata.version("omni-drive"))' 2>/dev/null || true)"
+
+  if [ -n "$SDK_VERSION" ]; then
+    if "$PYTHON_BIN" -B -c '
+import sys
+from packaging.version import Version
+sys.exit(0 if Version(sys.argv[1]) >= Version(sys.argv[2]) else 1)
+' "$SDK_VERSION" "$MIN_FIRMWARE_VERSION" 2>/dev/null; then
+      FIRMWARE_TAG="v${SDK_VERSION}"
+      FIRMWARE_DIR="$DEPLOY_DIR/firmware/bin"
+      FIRMWARE_BIN="$FIRMWARE_DIR/omni-drive-firmware-${FIRMWARE_TAG}.bin"
+      FIRMWARE_URL="https://github.com/omni-drive/omni-drive/releases/download/${FIRMWARE_TAG}/omni-drive-firmware-${FIRMWARE_TAG}.bin"
+
+      mkdir -p "$FIRMWARE_DIR"
+      if [ -n "${SUDO_USER:-}" ]; then
+        chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_DIR"
+      fi
+
+      if [ ! -f "$FIRMWARE_BIN" ]; then
+        echo "Downloading ESP32 firmware ${FIRMWARE_TAG} from ${FIRMWARE_URL}..."
+        TMP_FIRMWARE="${FIRMWARE_BIN}.tmp"
+        if curl -fL --progress-bar "$FIRMWARE_URL" -o "$TMP_FIRMWARE"; then
+          mv "$TMP_FIRMWARE" "$FIRMWARE_BIN"
+          if [ -n "${SUDO_USER:-}" ]; then
+            chown "$SUDO_USER:$SUDO_USER" "$FIRMWARE_BIN"
+          fi
+        else
+          rm -f "$TMP_FIRMWARE"
+          echo "Warning: Could not download ESP32 firmware ${FIRMWARE_TAG} (offline or release has no firmware asset). Skipping flash."
+        fi
+      else
+        echo "Using cached ESP32 firmware: $FIRMWARE_BIN"
+      fi
+
+      if [ -f "$FIRMWARE_BIN" ]; then
+        if systemctl is-active --quiet esp-proxy.service 2>/dev/null; then
+          echo "Stopping esp-proxy.service before flashing ESP32..."
+          systemctl stop esp-proxy.service
+          sleep 0.5
+        fi
+        if ! PYTHONPATH="$DEPLOY_DIR" "$PYTHON_BIN" -B -m firmware.flash "$FIRMWARE_BIN"; then
+          echo "Warning: ESP32 firmware flash failed! Continuing with service deployment..." >&2
+          FLASH_FAILED=true
+        fi
+      fi
+    else
+      echo "Warning: Refusing to flash ESP32 firmware v${SDK_VERSION} (minimum supported version is v${MIN_FIRMWARE_VERSION}). Skipping flash." >&2
+    fi
+  else
+    echo "Warning: Could not read installed omni-drive version. Skipping ESP32 flash."
+  fi
+else
+  echo "Skipping ESP32 firmware flash (--no-flash)."
+fi
+
+# ==========================================
+# 3. Generate and install systemd services
 # ==========================================
 create_service() {
   local service_name="$1"
@@ -132,7 +223,7 @@ systemctl enable "${SERVICES[@]}"
 systemctl restart "${SERVICES[@]}"
 
 # ==========================================
-# 3. Configure Nginx reverse proxy
+# 4. Configure Nginx reverse proxy
 # ==========================================
 NGINX_TEMPLATE="$SCRIPT_DIR/nginx/omnidrive"
 NGINX_TARGET="/etc/nginx/sites-available/omnidrive"
@@ -154,7 +245,7 @@ else
 fi
 
 # ==========================================
-# 4. Display service status summary
+# 5. Display service status summary
 # ==========================================
 CHECK_SERVICES=(
   esp-proxy.service
@@ -197,3 +288,10 @@ echo "  • Remote Control:        http://omnidrive.local/joystick/"
 echo "  • WebSocket Telemetry:   ws://omnidrive.local/ws"
 echo "=================================================="
 echo ""
+
+if [ "$FLASH_FAILED" = "true" ]; then
+  echo -e "${RED}${BOLD}WARNING: ESP32 firmware flashing failed!${RESET}" >&2
+  echo -e "${YELLOW}Services and Nginx were deployed, but ESP32 was NOT updated. Check UART/GPIO wiring and retry.${RESET}" >&2
+  echo "" >&2
+  exit 1
+fi

@@ -31,10 +31,12 @@ This script:
 Run to deploy or update services whenever repository code changes:
 ```bash
 cd deploy
-sudo ./install.sh
+sudo ./install.sh             # Deploy services + download & flash matching ESP32 firmware
+sudo ./install.sh --no-flash  # Deploy services only (skips ESP32 flash)
 ```
 This script:
-* Synchronizes backend and lab Python dependencies via `uv sync`.
+* Synchronizes backend and lab Python dependencies via `uv sync --locked`.
+* Unless `--no-flash` is passed: reads the installed `omni-drive` SDK version (requires `>= 0.10.0`), downloads the matching merged ESP32 firmware `.bin` from GitHub Releases into `deploy/firmware/bin/` (if not already cached), and flashes the ESP32 via `python -B -m firmware.flash` (using `esptool` and Raspberry Pi GPIO 23/24 reset).
 * Registers the single `python3` Jupyter kernel pointing to the lab virtual environment.
 * Automatically installs and starts systemd units (`esp-proxy`, `lidar-proxy`, `joystick-server`, `jupyter-lab`) with `UMask=0000` so ZeroMQ IPC sockets are accessible to `guest`.
 * Deploys and reloads the Nginx configuration.
