@@ -9,6 +9,10 @@ server {
 
     client_max_body_size 50M;
 
+    if ($request_uri ~ ^/admin) {
+        return 302 http://$host:81/admin/;
+    }
+
     # Remote control / joystick UI (Flutter Web)
     location /joystick/ {
         alias {{PROJECT_ROOT}}/remote_control/build/web/;
@@ -27,10 +31,16 @@ server {
         proxy_read_timeout 86400s;
     }
 
+    location = /clock {
+        proxy_pass http://unix:/run/omnidrive-admin/sock:/clock;
+        proxy_hide_header Set-Cookie;
+    }
+
     # JupyterLab as the root application
     location / {
         proxy_pass http://127.0.0.1:8888;
         proxy_http_version 1.1;
+        sub_filter '<title>Jupyter' '<script>fetch("/clock?now=" + Date.now(), {method: "POST"})</script><title>Jupyter';
 
         proxy_set_header Host $http_host;
         proxy_set_header Upgrade $http_upgrade;
@@ -41,5 +51,41 @@ server {
 
         proxy_read_timeout 86400s;
         proxy_send_timeout 86400s;
+    }
+}
+
+server {
+    listen 81;
+
+    client_max_body_size 51M;
+    add_header X-Frame-Options SAMEORIGIN always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Prefix /admin;
+    proxy_read_timeout 86400s;
+
+    location / {
+        return 302 http://$host$request_uri;
+    }
+
+    location /admin/ {
+        proxy_pass http://unix:/run/omnidrive-admin/sock:/;
+    }
+
+    location /admin/editor/ {
+        auth_request /admin/allowed;
+        proxy_pass http://unix:/run/omnidrive-editor/sock;
+    }
+
+    location = /admin/allowed {
+        internal;
+        proxy_pass http://unix:/run/omnidrive-admin/sock:/allowed;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Real-IP $remote_addr;
     }
 }

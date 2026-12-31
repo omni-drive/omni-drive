@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+LAB_WORKSPACE="/home/guest/lab"
+LAB_ARCHIVE="/var/lib/omnidrive/archive"
+KEPT_CLASSES="$(cat /var/lib/omnidrive/kept-classes 2>/dev/null || echo 50)"
+
+if [ "$(id -u)" -ne 0 ]; then
+  exec sudo -n /usr/local/bin/lab-archive
+fi
+
+archived_classes() {
+  find "$LAB_ARCHIVE" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]_*' -printf '%f\n' | sort
+}
+
+install -d -m 700 "$LAB_ARCHIVE"
+cd "$LAB_WORKSPACE"
+if [ "$(stat -c '%U %d' .)" != "guest $(stat -c %d "$LAB_ARCHIVE")" ]; then
+  echo "Error: $LAB_WORKSPACE is not the student folder." >&2
+  exit 1
+fi
+
+if [ -n "$(ls -A)" ]; then
+  LAST_CLASS="$(archived_classes | tail -n 1)"
+  NUMBER="$(printf '%04d' "$((10#0${LAST_CLASS%%_*} + 1))")"
+  CLASS="$LAB_ARCHIVE/${NUMBER}_$(date +'%Y-%m-%d_%H%M%S')"
+  mkdir -m 700 "$CLASS"
+  find . -mindepth 1 -maxdepth 1 -exec mv -t "$CLASS" {} + || true
+  chown -hR root:root "$CLASS" || true
+  chmod -R go= "$CLASS" || true
+  find "$CLASS" \( -name .ipynb_checkpoints -o ! -type f ! -type d \) -prune -exec rm -rf {} +
+  for TEMPLATE in "{{PROJECT_ROOT}}/lab/notebook.ipynb" /var/lib/omnidrive/notebooks/*.ipynb; do
+    if [ "$(ls -A "$CLASS" | wc -l)" -eq 1 ] && cmp -s "$CLASS"/* "$TEMPLATE"; then
+      rm "${CLASS:?}"/*
+    fi
+  done
+  find "$CLASS" -type d -empty -delete
+  archived_classes | head -n "-$KEPT_CLASSES" | while read -r OLD_CLASS; do
+    rm -rf -- "${LAB_ARCHIVE:?}/$OLD_CLASS"
+  done
+  if [ -d "$CLASS" ]; then
+    echo "Files moved to the archive."
+  fi
+fi
