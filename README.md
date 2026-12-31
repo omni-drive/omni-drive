@@ -23,7 +23,7 @@ The robot features:
    ```bash
    lab-start
    ```
-   *(This automatically creates a timestamped backup of your current notebook and restores a fresh template).*
+   *(This moves your current files to the instructor's archive and creates a fresh notebook. Download your notebook first if you want to keep a copy).*
 
 ---
 
@@ -78,8 +78,11 @@ The robot features:
 ```
 
 * **Reverse Proxy (Nginx):** Unified entrypoint on port 80:
-  * `/` &rarr; Reverse-proxies to `jupyter-lab` (`127.0.0.1:8888`).
+  * `/` &rarr; Reverse-proxies to `jupyter-lab` (`127.0.0.1:8888`). The first browser that opens it after power-on sets the robot clock through `/clock`.
   * `/joystick/` &rarr; Serves pre-built static Flutter Web assets directly from `remote_control/build/web/`.
+  * `/admin` &rarr; Redirects to the admin panel on port 81.
+  * Port 81, `/admin/` &rarr; Reverse-proxies to `admin-panel` (`/run/omnidrive-admin/sock`).
+  * Port 81, `/admin/editor/` &rarr; Reverse-proxies to the JupyterLab that `admin-panel` starts for editing lab notebooks (`/run/omnidrive-editor/sock`), only for users logged in to the panel.
   * `/ws` &rarr; Proxies WebSocket traffic to `joystick-server` (`127.0.0.1:8765`).
 * **Decoupled IPC Bus (`/tmp/*.ipc`):**
   * Hardware daemons (`esp-proxy`, `lidar-proxy`) publish telemetry/scans and subscribe to drive commands over ZeroMQ UNIX domain sockets.
@@ -99,7 +102,7 @@ sudo ./setup_system.sh
 ```
 * Installs required system packages (`nginx`, `curl`, and `uv`).
 * Creates the unprivileged `guest` user (no sudo) and locks down repository access to read-only.
-* Prepares `/home/guest/lab/` for students and installs `/usr/local/bin/lab-start` and `/usr/local/bin/lab-finish`.
+* Prepares `/home/guest/lab/` for students.
 * Configures JupyterLab dark theme by default for students.
 * Registers the global `Python (OmniDrive)` Jupyter kernel pointing to the master `.venv`.
 
@@ -110,7 +113,8 @@ cd deploy
 sudo ./install.sh
 ```
 * Synchronizes service dependencies using `uv sync`.
-* Generates and restarts systemd units (`esp-proxy`, `lidar-proxy`, `joystick-server`) with `UMask=0000` for unprivileged student IPC socket access.
+* Installs `lab-start`, `lab-finish` and `lab-archive` in `/usr/local/bin/`.
+* Generates and restarts systemd units (`esp-proxy`, `lidar-proxy`, `joystick-server`, `jupyter-lab`, `admin-panel`) with `UMask=0000` for unprivileged student IPC socket access.
 * Deploys and reloads Nginx reverse proxy configuration and prints a live service status table.
 
 ### 3. Remote Build & Sync (`send_app.sh`)

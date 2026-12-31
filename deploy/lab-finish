@@ -3,16 +3,14 @@
 set -euo pipefail
 
 echo "=================================================="
-echo "   OmniDrive Lab - Zakończenie pracy"
+echo "   OmniDrive Lab - Finish"
 echo "=================================================="
-echo "Bezpieczne zamykanie systemu i wyłączanie robota..."
+echo "Turning off the robot..."
 echo "=================================================="
+
+lab-archive || echo "Error: Could not move the files to the archive."
 
 # Flush buffers to prevent SD card corruption
 sync
 
-if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-  poweroff
-else
-  exec sudo poweroff
-fi
+exec sudo poweroff
