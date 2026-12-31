@@ -1,5 +1,5 @@
 site_name: omni_drive
-site_description: Python library for the OmniDrive three-wheel omnidirectional robot (v0.6.1).
+site_description: Python library for the OmniDrive three-wheel omnidirectional robot.
 site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://omni-drive.readthedocs.io/"]
 repo_url: https://github.com/omni-drive/omni-drive
 repo_name: omni-drive/omni-drive
@@ -20,12 +20,12 @@ theme:
       scheme: default
       toggle:
         icon: material/brightness-7
-        name: Dark mode
+        name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
       toggle:
         icon: material/brightness-4
-        name: Light mode
+        name: Switch to light mode
 
 markdown_extensions:
   - admonition
@@ -50,30 +50,24 @@ plugins:
   - search
 
 nav:
-  - Getting started: index.md
-  - On the robot: getting-started/robot.md
+  - Home: index.md
+  - Getting started:
+      - Connect to the robot: getting-started/robot.md
+      - Write your first program: getting-started/first-program.md
   - Guides:
-      - Driving: guides/driving.md
-      - Reading sensors: guides/sensors.md
-      - Localization: guides/localization.md
-      - Visualizing: guides/visualizing.md
-      - Stopping safely: guides/safety.md
+      - Drive the robot: guides/driving.md
+      - Stop the robot: guides/safety.md
+      - Read the sensors: guides/sensors.md
+      - Record and plot data: guides/visualizing.md
+      - Estimate the position: guides/kalman.md
+      - Run classes and maintain robots: guides/lab-class.md
   - Concepts:
       - Frames and units: concepts/frames.md
       - Odometry and drift: concepts/odometry.md
       - The Kalman filter: concepts/kalman.md
-      - Expected ultrasonic ranges: concepts/ultrasonic.md
-  - API reference:
-      - omni_drive: reference/omni_drive.md
-      - omni_drive.models: reference/models.md
-      - omni_drive.sensors: reference/sensors.md
-      - omni_drive.clock: reference/clock.md
-      - omni_drive.recorder: reference/recorder.md
-      - omni_drive.live: reference/live.md
-      - omni_drive.kalman: reference/kalman.md
-      - omni_drive.processing.localization: reference/localization.md
-      - omni_drive.processing.lidar_slam: reference/lidar_slam.md
-      - omni_drive.ui: reference/ui.md
+  - Reference:
+      - Python API: reference/omni_drive.md
+      - Robot specifications: reference/robot.md
 
 validation:
   omitted_files: warn

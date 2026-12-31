@@ -1,121 +1,88 @@
 # Frames and units
 
+Distances, angles, and speeds in `omni_drive` are plain numbers without a unit in their type. This page
+defines the units and the directions of x, y, and yaw.
+
 ## Units
 
-The public API passes physical quantities as `Distance`, `Angle` and `Time` objects, not as
-plain numbers:
+| Quantity | Unit | Example |
+| --- | --- | --- |
+| distance, position | meters | `robot.us_front.distance`, `robot.pose.x` |
+| angle | radians | `robot.pose.yaw`, `heading` |
+| time | seconds | `drive_for(2, ...)`, `Clock(duration=2)` |
+| speed, turn rate | fraction of full speed, −1 to 1 | `velocity`, `omega`, `wheel_1.speed` |
+| raw LiDAR points | **millimeters** | `robot.lidar.points` |
 
-| Quantity | Type | Create | Read |
-| --- | --- | --- | --- |
-| distance, position | `Distance` | `Distance.m()`, `.cm()`, `.mm()` | `.meters`, `.as_cm`, `.as_mm` |
-| angle, heading | `Angle` | `Angle.rad()`, `.deg()`, `.rev()` | `.radians`, `.degrees`, `.revolutions` |
-| time | `Time` | `Time.s()`, `.ms()` | `.seconds` |
+`robot.lidar.points` is the only value in millimeters. `robot.lidar.point_cloud` contains the same points
+in meters.
 
-```python
-from omni_drive import Angle, Distance, Time
-
-Angle.deg(90).radians   # 1.5707...
-Angle.rad(1.0).degrees  # 57.29...
-Angle.rev(0.5).radians  # 3.1415..., half a revolution
-Distance.cm(25).meters  # 0.25
-Distance.m(0.25).as_mm  # 250.0
-Time.ms(100).seconds    # 0.1
-```
-
-`Distance.inf` and `Time.inf` are infinite values. Objects of the same type can be compared:
-`Distance.cm(20) < Distance.m(1)` is `True`. Comparing a `Distance` with a plain number raises
-`TypeError`.
-
-`Angle.degrees` is always between 0 and 360: `Angle.deg(-10).degrees` is `350.0`. Use
-`.radians` when you need the sign.
-
-A few values have no unit type:
-
-| Value | Unit |
-| --- | --- |
-| `DriveVector.velocity`, `DriveVector.omega`, `wheel_N.speed` | fraction of full wheel speed, −1 to 1 |
-| `LidarScan.points` | **millimeters** |
-| `LidarScan.point_cloud` | meters |
-| `LidarScan.polar` | `r` in meters, minus 0.1242 m and clamped at 0; `theta` in radians |
-| `LidarScan.timestamp` | seconds of `time.monotonic()` |
+Convert angles with `math.radians(90)` and `math.degrees(robot.pose.yaw)`. Yaw is always between −π and π,
+so a left turn of 190° reads as −170°.
 
 ## Axes
 
-Every frame in the library uses the same axes:
+![The robot from above: x points forward, y points left, and yaw grows counterclockwise](../assets/robot_axes.svg)
 
-- **x** points forward;
-- **y** points left;
-- **yaw** is measured from x towards y, so positive yaw is a counter-clockwise turn seen from
-  above.
+* **x** points forward.
+* **y** points left.
+* **yaw** grows when the robot turns left (counterclockwise, seen from above).
 
-`robot.pose.yaw` and `robot.imu_yaw` are wrapped to −π … π in radians.
+A `heading` uses the same angles: `0` is forward, π/2 is left, π is backward, and −π/2 is right.
 
 ## Wheels
 
-Positive wheel speeds turn the robot counter-clockwise. The wheels sit at the same distance
-from the center:
+The three wheels are at the same distance from the center:
 
-| Wheel | Position, measured from the front |
+| Wheel | Position | Angle from the front |
+| --- | --- | --- |
+| `wheel_1` | front left | 60° |
+| `wheel_2` | rear | 180° |
+| `wheel_3` | front right | −60° |
+
+A positive speed on all three wheels turns the robot left. You derive the wheel speeds for a given motion
+in the first task of the lab notebook.
+
+## Room frame and robot frame
+
+A **frame** is an origin and a set of axes. The same position has different coordinates in different frames.
+The library uses two:
+
+* The **robot frame** moves with the robot. Its x axis is always the current front.
+* The **room frame** stays on the floor. It is the robot frame at the moment of the last
+  `robot.reset_pose()`.
+
+| Value | Frame |
 | --- | --- |
-| `wheel_1` | 60° (front left) |
-| `wheel_2` | 180° (rear) |
-| `wheel_3` | −60° (front right) |
+| `robot.pose`, `robot.imu_yaw` | room |
+| `heading` with `field_centric = True` (the default) | room |
+| `robot.lidar.beam_left`, `beam_front`, `beam_right` | room |
+| `heading` with `field_centric = False` | robot |
+| `robot.lidar.points`, `point_cloud`, `polar` | robot |
+| `robot.us_*` | robot |
+| `robot.tof_*` | robot, with the distance [corrected for yaw](../guides/sensors.md#readings-after-a-turn) |
 
-Working out the speed of each wheel for a given `vx`, `vy` and `omega` (the inverse
-kinematics) is task 1 of the lab.
+Example: after a left turn of 20°, `beam_front` still measures toward the original front, and `us_front`
+measures 20° to the left of it.
 
-## Frames
+Call `robot.reset_pose()` at the start of each experiment. Without it, `pose` and `imu_yaw` start when your
+code first uses them, so they can have different origins. The library needs a message from the robot to set
+the origin, so call `reset_pose()` in a later cell than `OmniDrive()`.
 
-**Robot frame.** Fixed to the robot, origin at its center. LiDAR points and the directions of
-the distance sensors are in this frame: a LiDAR point at `(1000, 0)` mm is 1 m straight ahead.
-With `robot.field_centric = False`, `DriveVector.heading` is in this frame too.
+## Position of one pose relative to another
 
-**Start frame.** Fixed to the floor. It is the robot frame at a moment when a value was started
-or reset. Each part of the library has its own moment:
-
-| Value | Start frame is the robot's pose when |
-| --- | --- |
-| `robot.pose` | `robot.reset_pose()` was last called, or `robot.pose` was first read (`print_status()` and `Localizer` also read it) |
-| `robot.imu_yaw` | `robot.reset_pose()` was last called, or shortly after `OmniDrive()` was created |
-| field-centric `heading`, LiDAR beams, the `cos(imu_yaw)` factor of the time-of-flight sensors | same as `robot.imu_yaw` |
-| odometry on the ESP32 (`Odom` line of `print_status()`) | the ESP32 powered on |
-| `Localizer` estimates | the localizer started, or `loc.reset()` |
-
-`robot.pose` and `robot.imu_yaw` usually share a start frame, but not always: if you never call
-`reset_pose()` and read `robot.pose` for the first time after the robot has moved, the two
-differ. Call `robot.reset_pose()` before an experiment to align them.
-
-## Poses
-
-A `Pose(x, y, yaw)` is a position and heading in some frame, with `x` and `y` as `Distance` and
-`yaw` as `Angle`. It unpacks into its three fields:
+`end.relative_to(start)` gives `end` in the frame of `start`:
 
 ```python
-from omni_drive import Angle, Distance, Pose
+import math
 
-start = Pose(Distance.m(1.0), Distance.m(0.0), Angle.deg(90))  # 1 m ahead, facing left
-end = Pose(Distance.m(1.0), Distance.m(0.5), Angle.deg(90))    # 0.5 m further left
+from omni_drive import Pose
 
-end.relative_to(start)  # Pose(x=0.500m, y=0.000m, yaw=0.0°)
-x, y, yaw = end
+# 1 m ahead of the origin, facing left
+start = Pose(1.0, 0.0, math.radians(90))
+# 0.5 m further left
+end = Pose(1.0, 0.5, math.radians(90))
+
+print(end.relative_to(start))  # Pose(x=0.500m, y=0.000m, yaw=0.0°)
 ```
 
-`b.relative_to(a)` expresses `b` in the frame of `a`: how far `b` is ahead of and to the left of
-`a`, and how much it is turned. `robot.pose` itself is the firmware's odometry pose made relative
-to the origin that `reset_pose()` stores.
-
-The [`Localizer`](../guides/localization.md) works with `RawPose` from
-`omni_drive.processing.models`, a pose made of plain floats in meters and radians. Besides
-`relative_to` it has `compose`, which does the opposite:
-
-```python
-from omni_drive.processing.models import RawPose
-
-p = RawPose(1.0, 0.0, 1.5708)          # the robot's pose in the start frame
-w = p.compose(RawPose(1.0, 0.2))       # a point 1 m ahead and 0.2 m left of the robot
-print(w.x, w.y)                        # the same point in the start frame
-w.relative_to(p)                       # RawPose(x=1.0, y=0.2, ...) again
-```
-
-`a.compose(b)` applies `b`, given in `a`'s frame, on top of `a`. `RawPose.from_pose(pose)`
-converts a `Pose`.
+The robot faced left, so a move to the left is a move forward in its own frame.

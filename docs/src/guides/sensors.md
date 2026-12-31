@@ -1,189 +1,174 @@
-# Reading sensors
+# Read the sensors
 
-Every reading on this page returns the latest value the robot sent and does not wait for new
-data. The ESP32 sends telemetry 50 times a second. Before the first message arrives, each
-reading returns a default value (listed below) instead of `None`.
+The robot has six distance sensors, a LiDAR, a gyroscope, and wheel encoders. You read all of them as
+properties of `robot`. Each property returns the latest value at once.
 
-The library does not notice when telemetry stops. If the robot disconnects, every reading keeps
-returning the last value it received.
-
-Directions follow [Frames and units](../concepts/frames.md). `robot.print_status()` prints
-all readings at once.
-
-## Pose
-
-```python
-robot.pose            # Pose(x=0.152m, y=-0.004m, yaw=2.3°)
-x, y, yaw = robot.pose
-print(x.meters, y.meters, yaw.degrees)
-```
-
-`robot.pose` is a `Pose` with `x` and `y` as `Distance` and `yaw` as `Angle`. The ESP32
-computes it from the wheel encoders (see [Odometry and drift](../concepts/odometry.md)).
-
-The pose is relative to an origin that the library keeps:
-
-- `robot.reset_pose()` sets the origin to the current pose, so `robot.pose` reads
-  `(0, 0, 0)` right after it. Call it once telemetry is arriving: before the first message it
-  only clears the origin, which is then set at the next read of `robot.pose`.
-- If you never call `reset_pose()`, the origin is the pose at the first read of `robot.pose`.
-  `print_status()` and a running `Localizer` also read it.
-
-`x` points along the robot's front at the origin and `y` to its left. `reset_pose()` also
-resets `robot.imu_yaw` and the field-centric direction. Before the first telemetry message,
-`robot.pose` is `Pose()`, all zeros.
-
-## Gyroscope
-
-```python
-robot.imu_yaw.degrees  # e.g. 87.5
-```
-
-`robot.imu_yaw` is an `Angle`: the heading integrated from the gyroscope, relative to the
-heading at the last `robot.reset_pose()`, or at the first telemetry message after `OmniDrive()`
-was created (the motion controller reads it 50 times a second). `.radians` is wrapped to −π … π,
-but `.degrees` is always 0–360, so a small turn to the right reads about 355°. For a signed
-value in degrees use `math.degrees(robot.imu_yaw.radians)`.
-
-The gyroscope is not affected by wheel slip, but its reading slowly drifts over time. The
-ESP32 measures the gyroscope bias once, during the first second after it powers on. Keep the
-robot still while it starts. If the gyroscope failed to start, `imu_yaw` stays at 0.
-
-`robot.pose.yaw` comes from the wheels, `robot.imu_yaw` from the gyroscope. The two drift apart
-as the robot moves.
-
-## Distance sensors
-
-The robot has three pairs of distance sensors, at the left, front and right:
-
-| Left | Front | Right | Type |
-| --- | --- | --- | --- |
-| `robot.ir_left` | `robot.ir_front` | `robot.ir_right` | laser time-of-flight (VL53L1X) |
-| `robot.us_left` | `robot.us_front` | `robot.us_right` | ultrasonic |
-
-The `ir_*` sensors are time-of-flight laser sensors. `print_status()` lists them as "ToF".
-`robot.ultrasonic_sensors` is the tuple `(us_left, us_front, us_right)`.
-
-```python
-d = robot.us_front.distance  # Distance
-print(d.meters, d.as_cm)
-```
-
-`.distance` returns a `Distance`. It returns `Distance.inf` when the sensor has no valid
-reading: before the first telemetry message, when the sensor gave no echo, or when it timed
-out. Compare readings with other `Distance` values, not with plain numbers:
-
-```python
-from omni_drive import Distance
-
-if robot.ir_front.distance < Distance.cm(30):
-    print("obstacle ahead")
-```
-
-| | Time-of-flight (`ir_*`) | Ultrasonic (`us_*`) |
-| --- | --- | --- |
-| New reading | every 25 ms | each sensor about every 100 ms (the three are polled in turn) |
-| No reading | `Distance.inf` | `Distance.inf`, also beyond 2 m |
-| Correction in Python | multiplied by `cos(robot.imu_yaw)` | 0.0132 m subtracted |
-
-The firmware adds Gaussian noise to every finite reading: a standard deviation of 15 mm for the
-time-of-flight sensors and 8 mm for the ultrasonic sensors.
-
-!!! note "Time-of-flight readings depend on `imu_yaw`"
-    `ir_*.distance` multiplies the measured range by the cosine of `robot.imu_yaw`. This turns
-    the slanted range to a wall into the distance along the sensor's direction in the frame of
-    the last `reset_pose()`. Call `robot.reset_pose()` to make the current heading the reference.
-
-### Wait for a reading
-
-```python
-from omni_drive import Angle, Distance, DriveVector
-
-async with robot:
-    robot.set_vector(DriveVector(velocity=0.2, heading=Angle.deg(0)))
-    d = await robot.us_front.wait_for(lambda d: d < Distance.cm(30))
-print(f"wall at {d.as_cm:.0f} cm")
-```
-
-`sensor.wait_for(condition, polling_interval=Time.ms(20))` reads `.distance` every
-`polling_interval` and returns the first reading for which `condition` is true. It has no
-timeout. Because readings freeze when telemetry stops, add one yourself if the condition may
-never become true:
+Connect in one cell:
 
 ```python
 import asyncio
+import math
 
-async with robot:
-    robot.set_vector(DriveVector(velocity=0.2, heading=Angle.deg(0)))
-    d = await asyncio.wait_for(robot.us_front.wait_for(lambda d: d < Distance.cm(30)), timeout=5)
+import numpy as np
+from omni_drive import Clock, DriveVector, OmniDrive
+
+robot = OmniDrive()
 ```
 
-`asyncio.wait_for` raises `TimeoutError` after 5 s, and `async with robot:` stops the robot.
+Read the sensors in the next cell:
+
+```python
+print(robot.tof_front.distance)     # 0.412
+print(robot.lidar.beam_front)       # 0.405
+print(math.degrees(robot.imu_yaw))  # 0.3
+```
+
+Distances are in meters and angles in radians.
+
+## Distance sensors
+
+Each direction has two sensors:
+
+| Direction | Time-of-flight (ToF), infrared laser | Ultrasonic (US) |
+| --- | --- | --- |
+| left | `robot.tof_left` | `robot.us_left` |
+| front | `robot.tof_front` | `robot.us_front` |
+| right | `robot.tof_right` | `robot.us_right` |
+
+The lab notebook calls the ToF sensors *infrared (IR)*.
+
+A ToF sensor has a narrow beam. Its readings are unreliable for black or shiny surfaces, in sunlight, and
+beyond its range. An ultrasonic sensor has a wide beam and a longer range, but it is slower. Soft surfaces and
+walls at an angle can return no echo or a false one.
+
+The firmware adds noise to both types on purpose, so that the filters in the lab have something to correct.
+[Robot specifications](../reference/robot.md#sensors) lists the range, the rate, and the noise of each
+sensor.
+
+### Handle missing readings
+
+`distance` is `math.inf` when there is no reading. The comparison `distance < 0.2` is then false, but this
+does not prove that the path is free. Before you calculate with a reading, check it:
+
+```python
+distance = robot.tof_front.distance
+
+if math.isfinite(distance):
+    print(f"{distance:.2f} m")
+else:
+    print("No reading")
+```
+
+### Take the median of several readings
+
+While the robot stands still, the median of several readings removes most of the noise and ignores single
+false echoes:
+
+```python
+readings = []
+async for t in Clock(duration=1, period=0.05):
+    readings.append(robot.tof_front.distance)
+
+print(f"{np.median(readings):.3f} m")
+```
+
+### Wait for a distance
+
+`wait_for` returns the first reading that meets a condition:
+
+```python
+robot.reset_pose()
+
+async with robot, asyncio.timeout(10):
+    robot.set_vector(DriveVector(velocity=0.2, heading=0))
+    distance = await robot.us_front.wait_for(lambda d: d < 0.3)
+
+print(f"Stopped at {distance:.2f} m")
+```
+
+`asyncio.timeout(10)` raises `TimeoutError` if no reading is below 30 cm within ten seconds. Without it,
+`wait_for` has no time limit. A single false echo can also meet the condition, so the robot sometimes stops too
+early.
 
 ## LiDAR
 
+The LiDAR scans a horizontal plane ten times per second. Three beams give the distance in the main
+directions:
+
 ```python
-scan = robot.lidar          # LidarScan
-pts = scan.point_cloud      # (N, 2) NumPy array, meters
-print(len(scan.points), scan.timestamp)
+print(robot.lidar.beam_left, robot.lidar.beam_front, robot.lidar.beam_right)
 ```
 
-`robot.lidar` returns the latest scan as a `LidarScan`. Before the first scan it returns an
-empty `LidarScan()`, with no points and `timestamp` 0.0.
+Each beam is an average over a sector of about 18°. It is much less noisy than the other sensors, so the lab
+notebook uses it as the reference. If the sector contains too few points, the beam is `math.inf`.
 
-| Attribute | Content |
+A beam is made for measuring the distance to a wall. An obstacle narrower than the sector, such as a table
+leg, changes the average only a little. To find obstacles, use the whole scan:
+
+```python
+scan = robot.lidar
+
+points = scan.point_cloud  # x and y in meters, one row per point
+r, theta = scan.polar.T    # distance in meters, direction in radians
+
+nearest = np.argmin(r)
+print(f"Nearest point: {r[nearest]:.2f} m at {math.degrees(theta[nearest]):.0f}°")
+```
+
+* Read `robot.lidar` once and keep the result, as in the example. Each access returns the latest scan, so
+  two accesses can return different scans.
+* `point_cloud` is relative to the center of the robot. The distances in `polar` and the beams are 8 cm
+  shorter, because they start where the ToF sensors are.
+* The LiDAR sees 240° around the front. It has no points behind the robot.
+
+## Readings after a turn
+
+The sensors react differently when the robot turns:
+
+| Reading | Effect of a turn |
 | --- | --- |
-| `points` | list of `Point2D(x, y)` in **millimeters**, in the robot frame |
-| `point_cloud` | the same points as an `(N, 2)` NumPy array in meters |
-| `polar` | `(N, 2)` array of `[r, theta]`: `theta` in radians, `r` in meters minus a fixed 0.1242 m offset (clipped at 0) |
-| `timestamp` | `time.monotonic()` on the robot when the scan arrived |
-| `beam_left`, `beam_front`, `beam_right` | `Distance` in one direction, see below |
+| `us_*` | The direction turns with the robot. |
+| `lidar.beam_*` | The direction stays fixed in the room, as at the last `reset_pose()`. |
+| `tof_*` | The direction turns with the robot, and the library corrects the distance for the angle. |
 
-The scanner covers about 240°, centered on the robot's front. The robot's service keeps
-ranges from 20 mm to 5.6 m and drops the rest, so the number of points changes from scan to
-scan. Points within about 0.18 m of the center are reflections from the robot itself; the
-[`Localizer`](localization.md) ignores them.
+* The ToF correction assumes a flat wall that was square to the sensor at the last `reset_pose()`. After
+  a turn of 90° or more, `distance` is `math.inf`.
+* After a turn of more than about 30°, one side beam of the LiDAR leaves the field of view and becomes
+  `math.inf`. A left turn loses `beam_right`, and a right turn loses `beam_left`.
 
-Each access to `robot.lidar` builds a new `LidarScan` object, even when no new scan has
-arrived. To process each scan once, compare `timestamp`:
+Before you measure, put the robot parallel to the walls and call `robot.reset_pose()`.
 
-```python
-from omni_drive import Clock, Time
+## Pose and gyroscope
 
-last = None
-async for _ in Clock(period=Time.ms(20), duration=Time.s(10)):
-    scan = robot.lidar
-    if scan.points and scan.timestamp != last:
-        last = scan.timestamp
-        ...  # handle the new scan
-```
-
-### Beams
-
-`beam_left`, `beam_front` and `beam_right` give one distance each, at +90°, 0° and −90°.
-Each one:
-
-1. takes the 51 points closest in angle to the beam direction;
-2. returns `Distance.inf` if the scan has fewer than 51 points, or if any of them is more than
-   16° from the direction;
-3. projects each point onto the beam direction and subtracts 0.1242 m;
-4. drops the 7 lowest and 7 highest of the 51 projections and returns the mean of the other 37.
-
-The beam directions are **not** fixed to the robot. They are measured in the frame of the last
-`robot.reset_pose()`: the library subtracts `robot.imu_yaw` from each direction. When the robot
-has turned by 30°, `beam_front` still looks towards the wall that was ahead at the reset. A beam
-returns `Distance.inf` once its direction leaves the scanner's field of view.
-
-## Power
+`robot.pose` comes from the wheel encoders, and `robot.imu_yaw` from the gyroscope. `reset_pose()` sets both
+to zero:
 
 ```python
-voltage, current, percentage, is_critical = robot.power
-print(f"{robot.power.percentage:.0f} % ({robot.power.voltage:.2f} V)")
+robot.reset_pose()
+
+x, y, yaw = robot.pose
+print(f"{x:.3f} m, {y:.3f} m, {math.degrees(yaw):.1f}°")
+print(f"{math.degrees(robot.imu_yaw):.1f}°")
 ```
 
-`robot.power` is a `PowerStatus` with `voltage` (V), `current` (A), `percentage` (estimated
-charge, 0–100) and `is_critical`. `is_critical` is `True` when the battery voltage is below
-13.0 V. Before the first telemetry message all fields are 0 and `is_critical` is `False`.
+[Odometry and drift](../concepts/odometry.md) explains why the pose becomes less accurate as the robot
+drives.
 
-See [`omni_drive`](../reference/omni_drive.md), [`models`](../reference/models.md) and
-[`sensors`](../reference/sensors.md) in the API reference.
+## Battery
+
+```python
+voltage, percentage, is_critical = robot.power
+print(f"{voltage:.1f} V, {percentage:.0f}%")
+```
+
+If `is_critical` is true, charge the battery before you continue.
+
+## Wait for the first data
+
+Right after `OmniDrive()`, no data has arrived yet, and the sensors return `math.inf` or zero. If you connect
+and measure in the same cell, wait for the first message of the ESP32 and the first LiDAR scan:
+
+```python
+while robot.power.voltage == 0 or not robot.lidar.points:
+    await asyncio.sleep(0.05)
+```

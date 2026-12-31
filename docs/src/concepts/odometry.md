@@ -1,15 +1,17 @@
 # Odometry and drift
 
-## How the robot computes odometry
+**Odometry** is the position that the robot calculates from the rotation of its wheels. `robot.pose` is
+smooth and always available, but its error grows as the robot drives.
 
-Each wheel has an encoder that counts the wheel's rotation. 100 times a second the ESP32
-firmware:
+## From encoders to a pose
 
-1. converts the encoder counts since the last step into the distance each wheel rolled;
-2. turns the three distances into a small motion of the robot in its own frame: \(\Delta x\)
-   forward, \(\Delta y\) left and \(\Delta\psi\) turned. This is the inverse of the wheel
-   kinematics you derive in the lab;
-3. adds that motion to the pose, rotated by the heading halfway through the step:
+Each wheel has an encoder that counts its rotation. The firmware does the following 100 times per second:
+
+1. It converts the new counts of each wheel into the distance that the wheel rolled.
+2. It combines the three distances into a small motion of the robot: \(\Delta x\) forward, \(\Delta y\)
+   left, and a change of yaw \(\Delta\psi\).
+3. It adds this motion to the position \((x, y)\) and the yaw \(\psi\). It uses the yaw halfway through the
+   step, \(\bar\psi\), because the robot can turn while it moves:
 
 \[
 \begin{aligned}
@@ -20,47 +22,59 @@ y &\leftarrow y + \Delta x\sin\bar\psi + \Delta y\cos\bar\psi \\
 \end{aligned}
 \]
 
-The firmware sends this pose with every telemetry message. `robot.pose` is the same pose,
-expressed relative to the origin that `robot.reset_pose()` stores (see
-[Frames and units](frames.md)).
+`robot.reset_pose()` stores the current pose as the origin, and `robot.pose` is relative to it.
 
-In Python, `RawPose.advanced(dx, dy, dyaw)` from `omni_drive.processing.models` does the same
-step, and `RawPose.increment_to(target)` recovers \((\Delta x, \Delta y, \Delta\psi)\) from two
-poses.
+## Sources of the error
 
-Each step only adds to the previous pose. The pose is never checked against the room.
+Each step adds a small error to the previous ones, and nothing in the calculation corrects it:
 
-## Why it drifts
+* **Slip.** The wheel turns, but the robot moves less. Fast starts and reversals cause the most slip.
+* **Dimensions.** The firmware assumes a wheel radius and a distance from the center to the wheels. If the
+  real values differ by 1%, distances or turns are wrong by about 1%, and always too large or always too
+  small.
+* **Yaw.** A wrong yaw bends the rest of the calculated path. An error of 2° shifts the calculated position
+  3.5 cm sideways per meter.
 
-Every step carries a small error, and the errors accumulate:
+Random slip adds up like a random walk: its variance grows with the distance, and its standard deviation
+with the square root of the distance. An error in the dimensions grows with the distance itself. A robot
+that stands still does not drift.
 
-- Slip. A wheel that slides on the floor turns, but the robot does not move by the
-  corresponding distance. Slip is largest when the robot turns.
-- Calibration. If the real wheel radius or the distance from the center to the wheels differs
-  slightly from the values in the firmware, every meter or every turn is measured with a small
-  error, always in the same direction.
-- A heading error propagates to all later motion: an error of 2° displaces every subsequent
-  meter by 3.5 cm sideways.
+## Gyroscope
 
-Random slip behaves like a random walk. The variance of the error grows in proportion to the
-distance driven, so its standard deviation grows with the square root of the distance. The
-calibration errors grow in proportion to the distance. Neither depends on time: a stationary
-robot does not drift.
+`robot.imu_yaw` measures the rotation without the wheels, so slip does not affect it. It has its own error,
+which grows while the robot moves. The error is larger if somebody moved the robot during startup, when the
+gyroscope calibrates. The library uses `imu_yaw` to hold the direction while driving. `robot.pose.yaw` uses
+only the wheels.
 
-The gyroscope (`robot.imu_yaw`) measures rotation without contact with the floor, so slip does
-not affect it. Instead, its reading drifts slowly over time, also when the robot stands still.
-`robot.pose.yaw` does not use the gyroscope; it comes from the wheels only.
+## Drift measurement
 
-## See it
+Leave 50 cm of free space in front of the robot and to the left of it. Mark the position of the robot on the
+floor with tape, and connect:
 
-Mark the robot's position on the floor, for example with tape next to the wheels, call
-`robot.reset_pose()`, and drive a closed path that ends where it started. Then compare
-`robot.pose` with the real displacement from the tape mark, measured with a tape measure. The
-lab's drift test (task 2) does exactly this.
+```python
+import math
 
-## What corrects it
+from omni_drive import DriveVector, OmniDrive
 
-Correcting the drift requires a sensor that measures the pose relative to the room. On this
-robot that sensor is the LiDAR. The [`Localizer`](../guides/localization.md) uses the gyroscope
-for heading changes (unless you pass `use_imu=False`) and the [Kalman filter](kalman.md) to
-combine odometry, which is smooth, with LiDAR poses, which do not drift.
+robot = OmniDrive()
+```
+
+Drive a square that returns to the start:
+
+```python
+robot.reset_pose()
+
+async with robot:
+    for degrees in (0, 90, 180, 270):
+        vector = DriveVector(velocity=0.8, heading=math.radians(degrees))
+        await robot.drive_for(0.7, vector)
+
+print(robot.pose)
+```
+
+Compare the printed pose with the distance between the robot and the tape. The difference is the drift.
+
+## Drift correction
+
+To correct the drift, you need a sensor that measures the room, such as a distance sensor or the LiDAR.
+The [Kalman filter](kalman.md) combines such a measurement with the odometry.
